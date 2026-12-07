@@ -1,9 +1,12 @@
 // v1 items and the selected sync (snapshot + changes), read from the same public read layer.
 import type { PublicApiCategoryKey } from "@aihot/contracts/taxonomy";
+import { addDays, beijingMidnight } from "@aihot/contracts/time";
 import { sql, type Db } from "../db.ts";
 import { decodeCursor, encodeCursor, InvalidCursorError, queryBinding } from "../lib/cursor.ts";
 import { newShortId } from "../lib/ids.ts";
-import { categoryCondition, API_ITEM_COLUMNS, API_ITEM_FROM, listedCondition, selectedCondition, type ApiItemRow } from "./items.ts";
+import {
+  categoryCondition, publicSourceTier, API_ITEM_COLUMNS, API_ITEM_FROM, listedCondition, selectedCondition, type ApiItemRow,
+} from "./items.ts";
 import { publicMatchCondition, searchTerms, withSearchCapacity } from "./pool.ts";
 import { v1Payload, type V1ItemPayload } from "./publish.ts";
 
@@ -15,11 +18,19 @@ export interface V1ItemsQuery {
   q: string | null;
   limit: number;
   cursor: string | null;
+  /** First Beijing calendar day (YYYY-MM-DD) of a fixed range, inclusive. Mutually exclusive with `window`. */
+  from?: string | null;
+  /** Last Beijing calendar day of a fixed range, inclusive. */
+  to?: string | null;
 }
 
 export interface V1ItemsResult {
   schemaVersion: 1;
-  query: { mode: string; category: string | null; window: string; q: string | null; by: string; ordering: string };
+  query: {
+    mode: string; category: string | null; window: "24h" | "7d" | "range"; q: string | null; by: string; ordering: string;
+    /** Echoed only when the request asked for that end of the range. */
+    from?: string; to?: string;
+  };
   items: V1ItemPayload[];
   page: { count: number; hasMore: boolean; nextCursor: string | null };
 }
@@ -29,21 +40,36 @@ export function rowToV1(row: ApiItemRow): V1ItemPayload {
     articleId: row.id, title: row.title, originalTitle: row.original_title, summary: row.summary, sourceName: row.source_name,
     url: row.url, publishedAt: row.published_at, discoveredAt: row.discovered_at, category: row.category,
     score: row.score === null ? null : Number(row.score), selected: row.selected, reason: row.reason,
+    sourceFirstParty: row.first_party, sourceTier: publicSourceTier(row.source_tier),
   });
 }
 
 export async function v1Items(query: V1ItemsQuery, now = new Date()): Promise<V1ItemsResult> {
+  const from = query.from ?? null;
+  const to = query.to ?? null;
+  // A fixed range answers "what happened that month"; without it the rolling window slides with now.
+  const ranged = Boolean(from || to);
   const windowMs = query.window === "24h" ? 86400000 : 7 * 86400000;
-  const windowStart = new Date(now.getTime() - windowMs);
-  const binding = queryBinding({ m: query.mode, w: query.window, b: query.by, c: query.category, q: query.q });
+  const start = from ? beijingMidnight(from) : to ? new Date(0) : new Date(now.getTime() - windowMs);
+  // The upper bound is exclusive and never past now, so a range ending today cannot see the future.
+  const end = to ? new Date(Math.min(beijingMidnight(addDays(to, 1)).getTime(), now.getTime())) : now;
+  // Keys for an end that was not requested stay out, so the binding (and every cursor already issued)
+  // is unchanged for a query that never used from/to.
+  const binding = queryBinding({
+    m: query.mode, w: ranged ? "range" : query.window, b: query.by, c: query.category, q: query.q,
+    ...(from ? { f: from } : {}),
+    ...(to ? { t: to } : {}),
+  });
   // by=timeline is the site's own order: a selected item at its reading-group anchor, anything else at its timeline time.
   const sortCol = query.by === "published" ? sql`coalesce(p.published_at, p.discovered_at)` : query.mode === "selected" ? sql`p.sort_at` : sql`p.timeline_at`;
+  const upperBound = ranged ? sql`${sortCol} < ${end}` : sql`${sortCol} <= ${now}`;
   let after: { a: number; i: string } | null = null;
   if (query.cursor) {
     const c = decodeCursor<{ a: number; i: string; c: string }>("it3", query.cursor);
     if (c.c !== binding || typeof c.a !== "number" || typeof c.i !== "string") throw new InvalidCursorError("cursor does not belong to this query");
     // The rolling window slid past the anchor: tell the client instead of returning an empty page.
-    if (c.a < windowStart.getTime()) throw new InvalidCursorError("the rolling window moved past this cursor");
+    // A fixed range does not slide, so its cursors stay valid however old they are.
+    if (!ranged && c.a < start.getTime()) throw new InvalidCursorError("the rolling window moved past this cursor");
     after = { a: c.a, i: c.i };
   }
   const scope = query.mode === "selected" ? selectedCondition(now) : sql`${listedCondition(now)} AND p.eligible`;
@@ -52,7 +78,7 @@ export async function v1Items(query: V1ItemsQuery, now = new Date()): Promise<V1
   const run = (db: Db) => db<(ApiItemRow & { sort_at: Date })[]>`
     SELECT ${API_ITEM_COLUMNS}, ${sortCol} AS sort_at ${API_ITEM_FROM}
     WHERE ${scope} ${categoryCondition(query.category, true)} ${publicMatchCondition(terms)}
-      AND ${sortCol} >= ${windowStart} AND ${sortCol} <= ${now}
+      AND ${sortCol} >= ${start} AND ${upperBound}
       ${after ? sql`AND (${sortCol}, p.article_id) < (${new Date(after.a)}, ${after.i})` : sql``}
     ORDER BY ${sortCol} DESC, p.article_id DESC
     LIMIT ${query.limit + 1}`;
@@ -64,7 +90,10 @@ export async function v1Items(query: V1ItemsQuery, now = new Date()): Promise<V1
   return {
     schemaVersion: 1,
     query: {
-      mode: query.mode, category: query.category, window: query.window, q: query.q, by: query.by,
+      mode: query.mode, category: query.category, window: ranged ? "range" : query.window,
+      ...(from ? { from } : {}),
+      ...(to ? { to } : {}),
+      q: query.q, by: query.by,
       ordering: query.by === "published" ? "publishedAtDesc" : "timelineDesc",
     },
     items: page.map(rowToV1),

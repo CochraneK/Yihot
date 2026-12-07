@@ -1096,6 +1096,8 @@ console.log(data.items);
 | --- | --- | --- |
 | `mode` | `all`、`selected` | 全部合格动态或精选状态动态 |
 | `window` | `24h`、`7d` | 时间窗口 |
+| `from` | `YYYY-MM-DD` | 固定区间的起始日（北京时间，含当天）；与 `window` 互斥 |
+| `to` | `YYYY-MM-DD` | 固定区间的结束日（含当天）；与 `from` 一起最多 366 天 |
 | `by` | `published`、`timeline` | 原文发布日期或平台时间线 |
 | `category` | API 内容形态 key | 按内容形态过滤 |
 | `q` | 2–200 字符 | 搜索 |

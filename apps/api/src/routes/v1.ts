@@ -9,7 +9,7 @@ import { selectedChanges, selectedSnapshot, SnapshotRequiredError, v1Items } fro
 import { resolveStory, v1HotTopics, v1Story } from "@aihot/backend/publication/stories";
 import { v1Dailies, v1Daily } from "@aihot/backend/publication/reports";
 import { codexResetsRecent, codexResetsSnapshot } from "@aihot/backend/monitor/read";
-import { isValidDate } from "@aihot/contracts/time";
+import { isValidDate, beijingMidnight } from "@aihot/contracts/time";
 import { applyPublicHeaders, QueryError, sendJsonWithEtag, sendProblem, strictQuery } from "../http/respond.ts";
 
 type Handler = (req: FastifyRequest, reply: FastifyReply) => Promise<unknown>;
@@ -58,11 +58,25 @@ export function publicHandler(fn: Handler): Handler {
 
 export function registerV1(app: FastifyInstance) {
   app.get("/api/v1/items", publicHandler(async (req, reply) => {
-    const q = strictQuery(req, ["mode", "category", "window", "by", "q", "limit", "cursor"]);
+    const q = strictQuery(req, ["mode", "category", "window", "by", "q", "limit", "cursor", "from", "to"]);
     const mode = enumParam(q.mode, "mode", ["selected", "all"] as const, "selected");
     const window = enumParam(q.window, "window", ["24h", "7d"] as const, "7d");
     const by = enumParam(q.by, "by", ["timeline", "published"] as const, "timeline");
     const category = q.category === undefined ? null : enumParam<PublicApiCategoryKey>(q.category, "category", PUBLIC_API_CATEGORY_KEYS, "opinion");
+    // A fixed Beijing-day range replaces the rolling window: the two would contradict each other.
+    const from = q.from ?? null;
+    const to = q.to ?? null;
+    if (from !== null || to !== null) {
+      if (q.window !== undefined) throw new QueryError("window cannot be combined with from or to.");
+      if (from !== null && !isValidDate(from)) throw new QueryError("from must be a real YYYY-MM-DD calendar date.");
+      if (to !== null && !isValidDate(to)) throw new QueryError("to must be a real YYYY-MM-DD calendar date.");
+      if (from !== null && to !== null) {
+        // Both ends are Beijing midnights, so the span is an exact number of calendar days, inclusive.
+        const days = (beijingMidnight(to).getTime() - beijingMidnight(from).getTime()) / 86400000 + 1;
+        if (days < 1) throw new QueryError("from must not be later than to.");
+        if (days > 366) throw new QueryError("from and to may span at most 366 days.");
+      }
+    }
     let search: string | null = null;
     if (q.q !== undefined) {
       search = q.q.trim();
@@ -71,7 +85,7 @@ export function registerV1(app: FastifyInstance) {
     }
     const limit = intParam(q.limit, "limit", 1, 100, 50);
     if (q.cursor !== undefined && q.cursor.length === 0) throw new InvalidCursorError("empty cursor");
-    const body = await v1Items({ mode, window, by, category, q: search, limit, cursor: q.cursor ?? null });
+    const body = await v1Items({ mode, window, by, category, q: search, limit, cursor: q.cursor ?? null, from, to });
     return sendJsonWithEtag(req, reply, body, { etagPrefix: "v1-items", cacheControl: V1_CACHE_CONTROL.items });
   }));
 

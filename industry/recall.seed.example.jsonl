@@ -1,0 +1,3 @@
+// 假数据，只为对齐格式；真实种子放 .data/recall.jsonl（.data/ 不进 Git）。一个事件一行，--month 按月取。
+{"eventId":"example-2026-11-001","month":"2026-11","title":"某基金会启动乡村儿童阅读计划","aliases":["乡村儿童阅读计划","阅读包"],"urls":["https://example.invalid/news/reading-plan-2026"],"must":true}
+{"eventId":"example-2026-11-002","month":"2026-11","title":"某省发布困境儿童保障实施细则","aliases":["困境儿童保障实施细则"],"urls":[],"must":false}

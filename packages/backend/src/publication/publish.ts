@@ -8,6 +8,7 @@ import { one, sql, type Tx } from "../db.ts";
 import { sha256, stableJson } from "../lib/ids.ts";
 import { collapseWhitespace, isNonCopy } from "../lib/text.ts";
 import { itemUrl } from "./links.ts";
+import { publicSourceTier, type PublicSourceTier } from "./items.ts";
 import { enqueue, QUEUES, shutdownSignal } from "../jobs/queue.ts";
 import {
   bodyModeOf, channelOf, displayTags, isIndexable, isPoolEligible, isSelectable, mayRedistribute, type SourceFacts,
@@ -78,7 +79,8 @@ export interface V1ItemPayload {
   title: string;
   originalTitle: string | null;
   summary: string | null;
-  source: { name: string };
+  /** `firstParty` and `tier` are evidence markers: absent when unknown, null when the source has no public tier. */
+  source: { name: string; firstParty?: boolean; tier?: PublicSourceTier | null };
   links: { aihot: string; original: string };
   publishedAt: string | null;
   discoveredAt: string;
@@ -116,6 +118,7 @@ function round1(n: number | null): number | null {
 export function v1Payload(p: {
   articleId: string; title: string; originalTitle: string | null; summary: string | null; sourceName: string; url: string;
   publishedAt: Date | null; discoveredAt: Date; category: string | null; score: number | null; selected: boolean; reason: string | null;
+  sourceFirstParty?: boolean; sourceTier?: PublicSourceTier | null;
 }): V1ItemPayload {
   const aihot = itemUrl(p.articleId);
   return {
@@ -123,7 +126,13 @@ export function v1Payload(p: {
     title: p.title,
     originalTitle: p.originalTitle,
     summary: p.summary,
-    source: { name: p.sourceName },
+    // `undefined` keeps the key out; `null` emits it as null. Never assign undefined directly: JSON
+    // drops the key on the way out, and the object must already have the shape the client receives.
+    source: {
+      name: p.sourceName,
+      ...(p.sourceFirstParty === undefined ? {} : { firstParty: p.sourceFirstParty }),
+      ...(p.sourceTier === undefined ? {} : { tier: p.sourceTier }),
+    },
     links: { aihot, original: p.url },
     publishedAt: p.publishedAt ? p.publishedAt.toISOString() : null,
     discoveredAt: p.discoveredAt.toISOString(),
@@ -319,6 +328,8 @@ export async function publishArticleTx(tx: Tx, articleId: string, options: Publi
     const payload = v1Payload({
       articleId, title: next.title, originalTitle, summary, sourceName: source.name, url: article.url,
       publishedAt: article.published_at, discoveredAt: article.discovered_at, category, score: next.score, selected: true, reason,
+      // The sync API describes an item the same way /api/v1/items does.
+      sourceFirstParty: source.first_party, sourceTier: publicSourceTier(source.tier),
     });
     const payloadHash = sha256(stableJson(payload));
     if (!state || !state.in_set || state.payload_hash !== payloadHash) {

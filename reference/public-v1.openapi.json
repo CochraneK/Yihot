@@ -61,7 +61,26 @@
                 "7d"
               ],
               "default": "7d"
-            }
+            },
+            "description": "Rolling window. Cannot be combined with from or to."
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            },
+            "description": "First Beijing calendar day (YYYY-MM-DD) of a fixed range, inclusive. Replaces the rolling window. A request that omits both from and to behaves exactly as before."
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            },
+            "description": "Last Beijing calendar day (YYYY-MM-DD) of a fixed range, inclusive. from and to together may span at most 366 days."
           },
           {
             "name": "by",
@@ -2524,6 +2543,23 @@
             "properties": {
               "name": {
                 "type": "string"
+              },
+              "firstParty": {
+                "type": "boolean",
+                "description": "True when the publisher is the body that owns the information, not a repost."
+              },
+              "tier": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "T1",
+                  "T1_5",
+                  "T2",
+                  null
+                ],
+                "description": "Evidence tier of the source. Null means the source carries no public tier, for example an internal-only source. A tier is not a quality ranking."
               }
             }
           },
@@ -2734,8 +2770,20 @@
                 "type": "string",
                 "enum": [
                   "24h",
-                  "7d"
-                ]
+                  "7d",
+                  "range"
+                ],
+                "description": "'range' means the request used from and/or to instead of a rolling window."
+              },
+              "from": {
+                "type": "string",
+                "format": "date",
+                "description": "Present only when the request asked for a fixed start."
+              },
+              "to": {
+                "type": "string",
+                "format": "date",
+                "description": "Present only when the request asked for a fixed end."
               },
               "q": {
                 "type": [

@@ -2,7 +2,27 @@
 import { lookup } from "node:dns/promises";
 import net from "node:net";
 
-const TRACKING_PARAMS = /^(utm_[a-z]+|spm|from|ref|ref_src|ref_url|source|share_source|share_token|fbclid|gclid|igshid|mc_cid|mc_eid|_hsenc|_hsmi|scene|chksm|sessionid|srcid|clicktime|enterid|mkt_tok)$/i;
+/**
+ * Share and statistics parameters, stripped from every URL outside the WeChat branch.
+ *
+ * NEVER add a key that can carry a content id or a page position: `id`, `p`, `aid`, `docId`,
+ * `articleId`, `page`, `s`, `t`, `v`, `code`, `key`, `token`, `for`. Two articles that differ only in
+ * such a key would normalise to the same identity, and `articles.identity_key` is globally unique —
+ * the second article is silently dropped instead of stored.
+ *
+ * Grouped by the platform that appends them; names are reused across platforms, so a key is listed in
+ * the group where it is most often seen.
+ * - generic campaign and click ids: utm_*, gclid, fbclid, igshid, mc_cid, mc_eid, _hsenc, _hsmi, mkt_tok
+ * - referrer and session: from, from_source, from_spmid, ref, ref_src, ref_url, source, srcid, enterid,
+ *   clicktime, scene, chksm, sessionid, spm, spm_id_from
+ * - WeChat share: share_source, share_token, share_from, share_medium, share_plat, share_session_id,
+ *   share_tag, share_times, wxshare_count, isappinstalled, wfr, timestamp
+ * - Weibo share: share_from, share_tag, share_times, wfr
+ * - Toutiao / Douyin share: wid, subch, tt_from, isappinstalled, timestamp
+ * - Bilibili share: vd_source, spm_id_from, from_source, from_spmid, buvid, seid, unique_k,
+ *   share_medium, share_plat, share_session_id, share_tag, share_times, timestamp
+ */
+const TRACKING_PARAMS = /^(utm_[a-z]+|gclid|fbclid|igshid|mc_cid|mc_eid|_hsenc|_hsmi|mkt_tok|from|from_source|from_spmid|ref|ref_src|ref_url|source|srcid|enterid|clicktime|scene|chksm|sessionid|spm|spm_id_from|share_source|share_token|share_from|share_medium|share_plat|share_session_id|share_tag|share_times|wxshare_count|isappinstalled|wfr|timestamp|wid|subch|tt_from|vd_source|buvid|seid|unique_k)$/i;
 
 /** Canonical form used for identity: lower-case host, no fragment, no tracking params, no trailing slash. */
 export function normalizeUrl(input: string): string | null {
